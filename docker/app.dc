@@ -7,37 +7,45 @@ ARG BASE_IMAGE=node:24-bookworm-slim
 FROM golang:1.27.4-bookworm AS go-bootstrap
 FROM rust:1.100.1-bookworm AS rust-bootstrap
 
-FROM node:24-bookworm-slim AS prod-toolchain
-ARG TARGETARCH=amd64
+FROM node:24-bookworm AS prod-toolchain
+ARG D2_MODULE_PROXY=https://goproxy.cn
+COPY --from=go-bootstrap /usr/local/go /usr/local/go
+COPY --from=rust-bootstrap /usr/local/rustup /usr/local/rustup
+COPY --from=rust-bootstrap /usr/local/cargo /usr/local/cargo
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/go/bin:/usr/local/cargo/bin:$PATH
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
- && rm -rf /var/lib/apt/lists/* \
- && case "${TARGETARCH}" in \
-      amd64) \
-        d2_arch=amd64; \
-        d2_sha256=4a1660ec19c85ff359e7345524f4707bd9884fd891daeea656f5ff8640956403; \
-        typst_arch=x86_64; \
-        typst_sha256=a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c \
-        ;; \
-      arm64) \
-        d2_arch=arm64; \
-        d2_sha256=028c6712ea58c40a909b448f1bbfa9fead88a07f16480bee3f6ed6db53ce2c8e; \
-        typst_arch=aarch64; \
-        typst_sha256=5aa8d74a3d906e60ea12a66ac2f37f8eef1b14cbad7182a745e393a10c23dcee \
-        ;; \
-      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
-    esac \
- && d2_archive="d2-v0.10.1-linux-${d2_arch}.tar.gz" \
- && typst_archive="typst-${typst_arch}-unknown-linux-musl.tar.xz" \
- && curl -fsSL "https://github.com/d2lang/d2/releases/download/v0.10.1/${d2_archive}" -o "/tmp/${d2_archive}" \
- && curl -fsSL "https://github.com/typst/typst/releases/download/v0.15.1/${typst_archive}" -o "/tmp/${typst_archive}" \
- && echo "${d2_sha256}  /tmp/${d2_archive}" | sha256sum -c - \
- && echo "${typst_sha256}  /tmp/${typst_archive}" | sha256sum -c - \
- && tar -xzf "/tmp/${d2_archive}" -C /tmp \
- && tar -xJf "/tmp/${typst_archive}" -C /tmp \
- && install -m 0755 /tmp/d2-v0.10.1/bin/d2 /usr/local/bin/d2 \
- && install -m 0755 "/tmp/typst-${typst_arch}-unknown-linux-musl/typst" /usr/local/bin/typst \
- && rm -rf "/tmp/${d2_archive}" "/tmp/${typst_archive}" /tmp/d2-v0.10.1 "/tmp/typst-${typst_arch}-unknown-linux-musl"
+ && apt-get install -y --no-install-recommends \
+      bash build-essential ca-certificates cmake curl git libssl-dev ninja-build pkg-config python3 xz-utils \
+ && rm -rf /var/lib/apt/lists/*
+COPY docker/src/d2-v0.10.1-src.tar.gz \
+     docker/src/typst-0.15.1-src.tar.gz \
+     docker/src/typst-dev-assets-0.15.1-src.tar.gz \
+     docker/src/typst-cargo-config.toml \
+     docker/src/SHA256SUMS \
+     /tmp/toolchain/source/
+WORKDIR /tmp/toolchain
+RUN cd /tmp/toolchain/source \
+ && sed -E '/ (go[0-9.]+\.src|rustc-.*-src)\.tar\.gz$/d' SHA256SUMS | sha256sum -c - \
+ && tar -xzf d2-v0.10.1-src.tar.gz -C /tmp/toolchain \
+ && tar -xzf typst-0.15.1-src.tar.gz -C /tmp/toolchain \
+ && tar -xzf typst-dev-assets-0.15.1-src.tar.gz -C /tmp/toolchain \
+ && cd /tmp/toolchain/d2-v0.10.1 \
+ && GOTOOLCHAIN=local \
+    GOWORK=off \
+    GOFLAGS= \
+    GOEXPERIMENT= \
+    CGO_ENABLED=0 \
+    GOPROXY=${D2_MODULE_PROXY} \
+    go build -mod=readonly -pgo=off -tags=d2release -buildvcs=false -trimpath \
+      -ldflags '-s -w -X github.com/d2lang/d2/lib/version.Version=v0.10.1' \
+      -o /usr/local/bin/d2 . \
+ && /usr/local/bin/d2 version \
+ && cd /tmp/toolchain/typst-0.15.1 \
+ && cargo --config /tmp/toolchain/source/typst-cargo-config.toml build --release -p typst-cli \
+ && install -m 0755 /tmp/toolchain/typst-0.15.1/target/release/typst /usr/local/bin/typst \
+ && /usr/local/bin/typst --version
 
 FROM node:24-bookworm AS toolchain-builder
 ARG D2_MODULE_PROXY=https://goproxy.cn,direct
@@ -93,8 +101,9 @@ RUN cd /tmp/toolchain/rustc-1.100.1-src \
 # ---------- 构建阶段 ----------
 FROM node:24-bookworm AS builder
 ARG NPM_REGISTRY=https://registry.npmmirror.com
+ARG DEBIAN_REPO=https://repo.huaweicloud.com
 
-RUN sed -i 's|http://deb.debian.org|http://repo.huaweicloud.com|g' /etc/apt/sources.list.d/debian.sources \
+RUN sed -i "s|http://deb.debian.org|${DEBIAN_REPO}|g" /etc/apt/sources.list.d/debian.sources \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
       git openssh-client ca-certificates curl ripgrep python3 make g++ \
@@ -123,15 +132,17 @@ RUN node apps/kimi-code/dist/main.mjs --version
 
 # ---------- 生产运行阶段 ----------
 FROM ${BASE_IMAGE} AS prod
+ARG DEBIAN_REPO=https://repo.huaweicloud.com
 COPY --from=go-bootstrap /usr/local/go /usr/local/go
 COPY --from=rust-bootstrap /usr/local/rustup /usr/local/rustup
 COPY --from=rust-bootstrap /usr/local/cargo /usr/local/cargo
 COPY --from=prod-toolchain /usr/local/bin/d2 /usr/local/bin/d2
 COPY --from=prod-toolchain /usr/local/bin/typst /usr/local/bin/typst
+COPY --from=prod-toolchain /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 ENV RUSTUP_HOME=/usr/local/rustup \
     CARGO_HOME=/usr/local/cargo \
     PATH=/usr/local/cargo/bin:$PATH
-RUN sed -i 's|http://deb.debian.org|http://repo.huaweicloud.com|g' /etc/apt/sources.list.d/debian.sources \
+RUN sed -i "s|http://deb.debian.org|${DEBIAN_REPO}|g" /etc/apt/sources.list.d/debian.sources \
  && apt-get update \
  && apt-get install -y --no-install-recommends \
       git openssh-client ca-certificates curl ripgrep \
