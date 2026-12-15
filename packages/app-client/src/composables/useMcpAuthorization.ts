@@ -3,13 +3,20 @@ import { reactive } from 'vue';
 import type {
   AppMcpAuthState,
   AppMcpAuthStatus,
+  AppMcpServerLocator,
   AppPluginCapabilities,
 } from '@moonshot-ai/app-core/api';
 
 export interface McpAuthorizationTarget {
-  pluginId: string;
+  pluginId?: string;
   serverName: string;
   runtimeName: string;
+}
+
+function locatorOf(target: McpAuthorizationTarget): AppMcpServerLocator {
+  return target.pluginId === undefined
+    ? { source: 'global', name: target.serverName }
+    : { source: 'plugin', pluginId: target.pluginId, serverName: target.serverName };
 }
 
 export type McpAuthorizationPhase = 'idle' | 'starting' | 'waiting' | 'cancelling' | 'resetting';
@@ -210,8 +217,10 @@ async function watchCompletion(flow: ActiveFlow, completion: Promise<null>): Pro
         openBlocked: undefined,
         cancelled: undefined,
       };
-      const pluginState = states[target.pluginId];
-      if (pluginState !== undefined) pluginState.discoveryError = undefined;
+      if (target.pluginId !== undefined) {
+        const pluginState = states[target.pluginId];
+        if (pluginState !== undefined) pluginState.discoveryError = undefined;
+      }
     }
     await refresh().catch(() => undefined);
   } catch (error) {
@@ -247,11 +256,7 @@ async function performAuthorization(
       openBlocked: undefined,
       cancelled: undefined,
     };
-    const result = await getClientApi().beginMcpAuth({
-      source: 'plugin',
-      pluginId: target.pluginId,
-      serverName: target.serverName,
-    });
+    const result = await getClientApi().beginMcpAuth(locatorOf(target));
     if (controller.signal.aborted) {
       popup?.close();
       if (result.status === 'authorization-required') {
@@ -417,11 +422,7 @@ export function useMcpAuthorization() {
         cancelled: undefined,
       };
       try {
-        await getClientApi().resetMcpAuth({
-          source: 'plugin',
-          pluginId: target.pluginId,
-          serverName: target.serverName,
-        });
+        await getClientApi().resetMcpAuth(locatorOf(target));
         clearOpenedRuntime(target.runtimeName);
         states[target.runtimeName] = {
           ...states[target.runtimeName],

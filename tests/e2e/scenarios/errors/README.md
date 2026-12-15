@@ -17,6 +17,7 @@
 | `retry-progress-is-reported` | ACP 编辑器能看到「第几次重试、状态码」的进度通知 | 修 bug #5417（ACP 不报重试进度） | 契约：通知里有次数和状态码。通知原文是现状，改措辞时同步改 |
 | `failed-turn-stays-failed-after-restart` | 重启后，失败的回合仍显示为失败，不会被当成成功或者消失 | 修 bug #5617（恢复会话后看不出之前的回合怎么结束） | 契约。ACP 排除是协议如此：`session/load` 的回放里没有「回合失败」这种消息 |
 | `continue-finishes-a-failed-turn` | 在失败的回合上点 Continue，产品接着做，不发一条新的用户消息 | #5373 | 契约：不出现 `Continue` 这条用户消息。提醒原文是提示词，改提示词时同步改这里。只在 Desktop、Web 跑是现状：TUI 和 ACP 没有 Continue |
+| `continue-recovers-a-length-truncated-compaction` | 首次自动压缩失败后 Continue；压缩结果只有思考且以 `length` 结束时缩历史重试，最终从恢复摘要继续原任务 | 迁移的压缩恢复与 Continue 回归 | 契约：缩历史后重试，不把 Continue 伪装成用户消息。造景：80k 窗口使压缩输出预算不足；首个 `filtered` 响应制造失败回合。提醒原文是提示词，改提示词时同步改这里。 |
 | `continue-a-failed-turn-after-restart` | 重启之后，失败的回合仍然可以 Continue | #5423，迁自 P0 journey | 同上 |
 | `message-sent-while-kimi-web-is-stopped-goes-out-once-it-is-back` | kimi web 停着时发送：提示「Cannot connect」，消息不显示成已发出，文字回到输入框，模型什么也没收到；在同一端口重新启动后，开着的页面不刷新就自己连回去，再发一次只发出一次；重启后模型收到的历史里这句也只有一次 | #5981，迁自旧 Desktop journey `lifecycle-connection`（#5079 带进仓库） | 契约：失败的那次不进历史。只在 Web 跑是产品如此：只有 kimi web 的服务是用户能单独停、起的进程，Desktop 的服务在应用里面 |
 

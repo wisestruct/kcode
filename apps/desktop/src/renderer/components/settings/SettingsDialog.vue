@@ -12,7 +12,7 @@ import type { FontTarget } from '@moonshot-ai/app-core/composables';
 import ShortcutsPanel from './ShortcutsPanel.vue';
 import type { ShortcutActionId } from '../../../shared/action-ids';
 import { usePlugins } from '@moonshot-ai/app-client/composables';
-import { PluginsPanel, ProvidersPanel, HostsPanel, WorktreesPanel } from '@moonshot-ai/app-components';
+import { PluginsPanel, ProvidersPanel, HostsPanel, WorktreesPanel, McpPanel } from '@moonshot-ai/app-components';
 import { canOpenInNative, listNativeOpenInApps, openInAppIcon, openTextFileInNative } from '../../lib/nativeOpenIn';
 import { canPickWorkspaceDirectory, pickNativeFile } from '../../lib/nativeWorkspacePicker';
 import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/app-components';
@@ -1657,6 +1657,10 @@ defineExpose({ confirmDiscard });
 
         <section v-if="activeTab === 'worktrees'" class="panel">
           <WorktreesPanel @open-session="openWorktreeSession" />
+        </section>
+
+        <section v-if="activeTab === 'mcp'" class="panel">
+          <McpPanel />
         </section>
 
         <!-- Hotkeys (desktop-only). v-if (not v-show): the panel

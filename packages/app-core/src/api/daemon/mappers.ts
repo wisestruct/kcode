@@ -10,6 +10,8 @@ import type {
   AppGoal,
   AppMcpAuthBeginResult,
   AppMcpAuthStatus,
+  AppMcpManagedServer,
+  AppMcpServerConfig,
   AppMcpServerLocator,
   AppModel,
   AppPluginCapabilities,
@@ -60,6 +62,8 @@ import type {
   WireAgentState,
   WireMcpAuthBeginResult,
   WireMcpAuthStatus,
+  WireMcpManagedServer,
+  WireMcpServerConfig,
   WireMcpServerLocator,
   WirePluginCapabilities,
   WirePluginMarketplaceEntry,
@@ -840,6 +844,77 @@ export function toAppPluginMarketplaceEntry(
             userLevel: wire.distribution.user_level,
           },
     billing: wire.billing,
+  };
+}
+
+export function toAppMcpManagedServer(wire: WireMcpManagedServer): AppMcpManagedServer {
+  const { config } = wire;
+  const common = {
+    enabled: config.enabled,
+    deferred: config.deferred,
+    startupTimeoutMs: config.startup_timeout_ms,
+    toolTimeoutMs: config.tool_timeout_ms,
+    enabledTools: config.enabled_tools,
+    disabledTools: config.disabled_tools,
+  };
+  return {
+    name: wire.name,
+    source: wire.source,
+    origin: wire.origin,
+    mutable: wire.mutable,
+    plugin: wire.plugin,
+    config: config.transport === 'stdio'
+      ? {
+          ...common,
+          transport: config.transport,
+          command: config.command,
+          args: config.args,
+          env: config.env,
+          envKeys: config.env_keys,
+          cwd: config.cwd,
+          executor: config.executor,
+          environmentId: config.environment_id,
+        }
+      : {
+          ...common,
+          transport: config.transport,
+          url: config.url,
+          headers: config.headers,
+          headerKeys: config.header_keys,
+          auth: config.auth,
+          bearerTokenEnvVar: config.bearer_token_env_var,
+        },
+  };
+}
+
+export function toWireMcpServerConfig(config: AppMcpServerConfig): WireMcpServerConfig {
+  const common = {
+    enabled: config.enabled,
+    deferred: config.deferred,
+    startup_timeout_ms: config.startupTimeoutMs,
+    tool_timeout_ms: config.toolTimeoutMs,
+    enabled_tools: config.enabledTools,
+    disabled_tools: config.disabledTools,
+  };
+  if (config.transport === 'stdio') {
+    return {
+      ...common,
+      transport: config.transport,
+      command: config.command,
+      args: config.args,
+      env: config.env,
+      cwd: config.cwd,
+      executor: config.executor,
+      environment_id: config.environmentId,
+    };
+  }
+  return {
+    ...common,
+    transport: config.transport,
+    url: config.url,
+    headers: config.headers,
+    auth: config.auth,
+    bearer_token_env_var: config.bearerTokenEnvVar,
   };
 }
 

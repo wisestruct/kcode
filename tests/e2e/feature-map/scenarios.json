@@ -84,6 +84,7 @@
     {"file": "conversation/undo-puts-the-prompt-back.spec.ts", "features": ["61", "K128", "L01", "L03", "T34"]},
     {"file": "errors/continue-a-failed-turn-after-restart.spec.ts", "features": ["37", "38", "K032", "K046", "K122"]},
     {"file": "errors/continue-finishes-a-failed-turn.spec.ts", "features": ["37", "K122"]},
+    {"file": "errors/continue-recovers-a-length-truncated-compaction.spec.ts", "features": ["37", "122", "G15"]},
     {"file": "errors/cut-reply-fails-after-retrying.spec.ts", "features": ["37", "A13", "T62"]},
     {"file": "errors/failed-turn-stays-failed-after-restart.spec.ts", "features": ["37", "38", "C12", "K032", "K046", "T62"]},
     {"file": "errors/fatal-error-fails-the-turn-visibly.spec.ts", "features": ["37", "A13", "T62"]},

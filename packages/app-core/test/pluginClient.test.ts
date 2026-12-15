@@ -213,6 +213,195 @@ describe('DaemonKimiWebApi plugins', () => {
   });
 });
 
+describe('DaemonKimiWebApi MCP configuration', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const stdioConfig = {
+    transport: 'stdio',
+    command: 'node',
+    args: ['server.js', '--verbose'],
+    env: { TOKEN: 'secret=with=equals' },
+    cwd: '/workspace/demo',
+    executor: 'local',
+    environmentId: 'environment-1',
+    enabled: true,
+    deferred: true,
+    startupTimeoutMs: 20_000,
+    toolTimeoutMs: 45_000,
+    enabledTools: ['read'],
+    disabledTools: ['write'],
+  } as const;
+  const httpConfig = {
+    transport: 'http',
+    url: 'https://mcp.example.test/api',
+    headers: { Authorization: 'Bearer secret' },
+    auth: 'oauth',
+    bearerTokenEnvVar: 'YOUR_API_KEY',
+    enabled: false,
+    deferred: true,
+    startupTimeoutMs: 25_000,
+    toolTimeoutMs: 90_000,
+    enabledTools: ['search'],
+    disabledTools: ['execute'],
+  } as const;
+  const wireStdioServer = {
+    name: 'local server',
+    source: 'global',
+    origin: 'settings',
+    mutable: true,
+    config: {
+      transport: 'stdio',
+      command: 'node',
+      args: ['server.js', '--verbose'],
+      env: { TOKEN: 'secret=with=equals' },
+      cwd: '/workspace/demo',
+      executor: 'local',
+      environment_id: 'environment-1',
+      enabled: true,
+      deferred: true,
+      startup_timeout_ms: 20_000,
+      tool_timeout_ms: 45_000,
+      enabled_tools: ['read'],
+      disabled_tools: ['write'],
+    },
+  };
+  const wireHttpServer = {
+    name: 'remote/server',
+    source: 'plugin',
+    origin: 'plugin-example',
+    mutable: false,
+    plugin: { id: 'example', name: 'remote' },
+    config: {
+      transport: 'sse',
+      url: 'https://mcp.example.test/sse',
+      headers: { Authorization: 'Bearer secret' },
+      header_keys: ['Authorization'],
+      auth: 'oauth',
+      bearer_token_env_var: 'YOUR_API_KEY',
+      enabled: false,
+      deferred: false,
+      startup_timeout_ms: 25_000,
+      tool_timeout_ms: 90_000,
+      enabled_tools: ['search'],
+      disabled_tools: ['execute'],
+    },
+  };
+
+  it('lists managed servers and maps full stdio and HTTP/SSE configurations', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(envelope([wireStdioServer, wireHttpServer]));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await makeApi().listMcpServers();
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://test.local/api/v1/mcp/servers');
+    expect(init.method).toBe('GET');
+    expect(result).toEqual([
+      {
+        name: 'local server',
+        source: 'global',
+        origin: 'settings',
+        mutable: true,
+        plugin: undefined,
+        config: { ...stdioConfig, envKeys: undefined },
+      },
+      {
+        name: 'remote/server',
+        source: 'plugin',
+        origin: 'plugin-example',
+        mutable: false,
+        plugin: { id: 'example', name: 'remote' },
+        config: { ...httpConfig, transport: 'sse', url: 'https://mcp.example.test/sse', deferred: false, headerKeys: ['Authorization'] },
+      },
+    ]);
+  });
+
+  it('adds a global stdio server with snake_case settings and maps the returned list', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(envelope([wireStdioServer]));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const result = await makeApi().addMcpServer({ name: 'local server', ...stdioConfig });
+
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(url).toBe('http://test.local/api/v1/mcp/servers');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual({ name: 'local server', ...wireStdioServer.config });
+    expect(result[0]?.config).toMatchObject({ command: 'node', startupTimeoutMs: 20_000 });
+  });
+
+  it('updates and removes encoded server names with complete replacement configuration', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(envelope([]))
+      .mockResolvedValueOnce(envelope([]));
+    vi.stubGlobal('fetch', fetchMock);
+
+    await makeApi().updateMcpServer('remote / server:', httpConfig);
+    await makeApi().removeMcpServer('remote / server:');
+
+    const [updateUrl, update] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const [removeUrl, remove] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(updateUrl).toBe('http://test.local/api/v1/mcp/servers/remote%20%2F%20server%3A');
+    expect(update.method).toBe('PUT');
+    expect(JSON.parse(update.body as string)).toEqual({
+      transport: 'http',
+      url: 'https://mcp.example.test/api',
+      headers: { Authorization: 'Bearer secret' },
+      auth: 'oauth',
+      bearer_token_env_var: 'YOUR_API_KEY',
+      enabled: false,
+      deferred: true,
+      startup_timeout_ms: 25_000,
+      tool_timeout_ms: 90_000,
+      enabled_tools: ['search'],
+      disabled_tools: ['execute'],
+    });
+    expect(removeUrl).toBe('http://test.local/api/v1/mcp/servers/remote%20%2F%20server%3A');
+    expect(remove.method).toBe('DELETE');
+  });
+
+  it('tests saved servers and drafts with a 60-second timeout', async () => {
+    const fetchMock = vi.fn().mockImplementation(() => Promise.resolve(envelope({ success: true, output: 'ready' })));
+    vi.stubGlobal('fetch', fetchMock);
+    const timeout = vi.spyOn(AbortSignal, 'timeout');
+
+    const saved = await makeApi().testMcpServer({ name: 'local server' });
+    const draft = await makeApi().testMcpServer({
+      server: { name: 'draft', ...httpConfig },
+      cwd: '/optional/workspace',
+    });
+
+    const [savedUrl, savedRequest] = fetchMock.mock.calls[0] as [string, RequestInit];
+    const [draftUrl, draftRequest] = fetchMock.mock.calls[1] as [string, RequestInit];
+    expect(savedUrl).toBe('http://test.local/api/v1/mcp/servers:test');
+    expect(draftUrl).toBe(savedUrl);
+    expect(JSON.parse(savedRequest.body as string)).toEqual({ name: 'local server' });
+    expect(JSON.parse(draftRequest.body as string)).toEqual({
+      server: {
+        name: 'draft',
+        transport: 'http',
+        url: 'https://mcp.example.test/api',
+        headers: { Authorization: 'Bearer secret' },
+        auth: 'oauth',
+        bearer_token_env_var: 'YOUR_API_KEY',
+        enabled: false,
+        deferred: true,
+        startup_timeout_ms: 25_000,
+        tool_timeout_ms: 90_000,
+        enabled_tools: ['search'],
+        disabled_tools: ['execute'],
+      },
+      cwd: '/optional/workspace',
+    });
+    expect(saved).toEqual({ success: true, output: 'ready' });
+    expect(draft).toEqual(saved);
+    expect(timeout).toHaveBeenCalledTimes(2);
+    expect(timeout).toHaveBeenCalledWith(60_000);
+  });
+});
+
 describe('DaemonKimiWebApi MCP OAuth', () => {
   afterEach(() => {
     vi.restoreAllMocks();

@@ -1,4 +1,6 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer, type RequestListener } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -140,6 +142,186 @@ describe('server-v2 /api/v1 model/provider catalog', () => {
     } as never);
     return { status: res.status, body: (await res.json()) as Envelope<T> };
   }
+
+  type FetchProviderModelsPreviewResult =
+    | { ok: true; models: Array<{ id: string; owned_by?: string }> }
+    | { ok: false; kind: string; status?: number; detail?: string };
+
+  async function listenUpstream(handler: RequestListener): Promise<{
+    origin: string;
+    close: () => Promise<void>;
+  }> {
+    const upstream = createServer(handler);
+    await new Promise<void>((resolve) => {
+      upstream.listen(0, '127.0.0.1', resolve);
+    });
+    const address = upstream.address() as AddressInfo;
+    return {
+      origin: `http://127.0.0.1:${address.port}`,
+      close: async () => {
+        await new Promise<void>((resolve, reject) => {
+          upstream.close((error) => {
+            if (error !== undefined) reject(error);
+            else resolve();
+          });
+        });
+      },
+    };
+  }
+
+  it('fetches models through the host without saving provider configuration', async () => {
+    await boot(CATALOG_TOML);
+    const configPath = join(home as string, 'config.toml');
+    const previousConfig = await readFile(configPath, 'utf8');
+    const requests: Array<{ url?: string; authorization?: string }> = [];
+    const upstream = await listenUpstream((req, res) => {
+      requests.push({ url: req.url, authorization: req.headers.authorization });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ data: [{ id: 'model-b', owned_by: 'Example' }] }));
+    });
+    try {
+      const { status, body } = await postJson<FetchProviderModelsPreviewResult>(
+        '/api/v1/providers:fetch_models',
+        { type: 'openai', base_url: upstream.origin, api_key: 'sk-preview' },
+      );
+      expect(status).toBe(200);
+      expect(body.code).toBe(0);
+      expect(body.data).toEqual({
+        ok: true,
+        models: [{ id: 'model-b', owned_by: 'Example' }],
+      });
+      expect(requests).toEqual([{ url: '/v1/models', authorization: 'Bearer sk-preview' }]);
+      expect(JSON.stringify(body)).not.toContain('sk-preview');
+    } finally {
+      await upstream.close();
+    }
+    expect(await readFile(configPath, 'utf8')).toBe(previousConfig);
+  });
+
+  it.each([401, 403])('classifies upstream authentication status %i', async (upstreamStatus) => {
+    await boot(CATALOG_TOML);
+    const upstream = await listenUpstream((_req, res) => {
+      res.writeHead(upstreamStatus);
+      res.end('unauthorized');
+    });
+    try {
+      const { body } = await postJson<FetchProviderModelsPreviewResult>(
+        '/api/v1/providers:fetch_models',
+        { type: 'openai', base_url: upstream.origin, api_key: 'sk-preview' },
+      );
+      expect(body.data).toEqual({
+        ok: false,
+        kind: 'auth',
+        status: upstreamStatus,
+        detail: `Upstream returned HTTP ${upstreamStatus} (${upstreamStatus === 401 ? 'Unauthorized' : 'Forbidden'})`,
+      });
+    } finally {
+      await upstream.close();
+    }
+  });
+
+  it('falls back to the root models endpoint for compatibility base URLs', async () => {
+    await boot(CATALOG_TOML);
+    const paths: string[] = [];
+    const upstream = await listenUpstream((req, res) => {
+      paths.push(req.url ?? '');
+      if (req.url === '/v1/models') {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ data: [{ id: 'claude-test' }] }));
+      } else {
+        res.writeHead(404);
+        res.end();
+      }
+    });
+    try {
+      const { body } = await postJson<FetchProviderModelsPreviewResult>(
+        '/api/v1/providers:fetch_models',
+        { type: 'anthropic', base_url: `${upstream.origin}/anthropic`, api_key: 'sk-preview' },
+      );
+      expect(body.data).toEqual({ ok: true, models: [{ id: 'claude-test' }] });
+      expect(paths).toEqual(['/anthropic/v1/models', '/v1/models']);
+    } finally {
+      await upstream.close();
+    }
+  });
+
+  it('classifies malformed upstream responses as parse failures', async () => {
+    await boot(CATALOG_TOML);
+    const upstream = await listenUpstream((_req, res) => {
+      res.writeHead(200);
+      res.end('not json');
+    });
+    try {
+      const { body } = await postJson<FetchProviderModelsPreviewResult>(
+        '/api/v1/providers:fetch_models',
+        { type: 'openai', base_url: upstream.origin, api_key: '' },
+      );
+      expect(body.data).toEqual({
+        ok: false,
+        kind: 'parse',
+        detail: 'Expected a JSON object with a data or models array',
+      });
+    } finally {
+      await upstream.close();
+    }
+  });
+
+  it('redacts API keys in upstream HTTP error details', async () => {
+    await boot(CATALOG_TOML);
+    const upstream = await listenUpstream((req, res) => {
+      res.writeHead(502);
+      res.end(`Upstream rejected credential ${req.headers.authorization}`);
+    });
+    try {
+      const { body } = await postJson<FetchProviderModelsPreviewResult>(
+        '/api/v1/providers:fetch_models',
+        { type: 'openai', base_url: upstream.origin, api_key: 'sk-preview' },
+      );
+      expect(body.data).toEqual({
+        ok: false,
+        kind: 'http',
+        status: 502,
+        detail: 'Upstream rejected credential [REDACTED]',
+      });
+      expect(JSON.stringify(body)).not.toContain('sk-preview');
+    } finally {
+      await upstream.close();
+    }
+  });
+
+  it('classifies an unreachable provider endpoint as a network failure', async () => {
+    await boot(CATALOG_TOML);
+    const upstream = await listenUpstream((_req, res) => res.end());
+    await upstream.close();
+    const { body } = await postJson<FetchProviderModelsPreviewResult>(
+      '/api/v1/providers:fetch_models',
+      { type: 'openai', base_url: upstream.origin, api_key: '' },
+    );
+    expect(body.data).toMatchObject({
+      ok: false,
+      kind: 'network',
+      detail: expect.stringContaining('ECONNREFUSED'),
+    });
+  });
+
+  it.each(['not a url', 'file:///tmp/models'])('rejects an invalid provider URL: %s', async (baseUrl) => {
+    await boot(CATALOG_TOML);
+    const { body } = await postJson<FetchProviderModelsPreviewResult>(
+      '/api/v1/providers:fetch_models',
+      { type: 'openai', base_url: baseUrl, api_key: '' },
+    );
+    expect(body.code).toBe(40001);
+    expect(body.data).toBeNull();
+  });
+
+  it.each([
+    [{ base_url: 'https://proxy.example/v1' }],
+    [{ type: 'openai' }],
+  ])('requires the preview type and base URL: %j', async (input) => {
+    await boot(CATALOG_TOML);
+    const { body } = await postJson('/api/v1/providers:fetch_models', input);
+    expect(body.code).toBe(40001);
+  });
 
   it('lists configured models as selectable aliases', async () => {
     await boot(CATALOG_TOML);

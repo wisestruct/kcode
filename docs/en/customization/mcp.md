@@ -19,6 +19,12 @@ Configuration has two levels, and a project-level entry overrides a user-level e
 - **User level**: `~/.kimi-code/mcp.json`, shared across projects, or `$KIMI_CODE_HOME/mcp.json` when `KIMI_CODE_HOME` is set.
 - **Project level**: `.kimi-code/mcp.json` at the repository root, effective only for that repository. Starting in a subdirectory still reads the repository-root file, and each worktree reads its own.
 
+### Manage MCP in the desktop and web apps
+
+In **Settings → MCP** in the desktop or web app, you can add, edit, enable or disable, and delete user-level MCP servers, test their connections, and manage OAuth authorization. stdio, HTTP, and SSE are supported.
+
+Servers are grouped into user-level configuration, installed plugins, and app callers. Servers provided by plugins and app callers are read-only, but you can test their connections. Project-level servers are still managed through `.kimi-code/mcp.json`.
+
 Run `/mcp-config` in the TUI to add, edit, or remove servers interactively, and `/mcp` to check connection status. Merging and lifecycle rules:
 
 - **Partial overrides**: A project-level entry without connection fields such as `command`, `url`, or `transport` may set only `enabled`, `deferred`, `enabledTools`, or `disabledTools` to reuse a same-named user-level server's connection settings and adjust it per project; for example, `{ "enabled": false }` disables that server for the current project. Adding credential fields such as `env` or `headers` to a partial entry is also rejected as invalid configuration.

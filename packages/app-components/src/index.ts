@@ -152,6 +152,7 @@ export { default as WebBridgeGuideDialog } from './extensions/plugins/WebBridgeG
 export { usePluginCapabilityGuides } from './extensions/plugins/usePluginCapabilityGuides';
 export { usePluginDetails, type PluginSourceView } from './extensions/plugins/usePluginDetails';
 export { pluginErrorMessage } from './extensions/plugins/pluginErrorMessage';
+export { default as McpPanel } from './settings/McpPanel.vue';
 export { default as HostsPanel } from './settings/HostsPanel.vue';
 export { default as WorktreesPanel } from './settings/WorktreesPanel.vue';
 export { default as WorktreeManageDialogHost } from './worktree/ManageDialogHost.vue';

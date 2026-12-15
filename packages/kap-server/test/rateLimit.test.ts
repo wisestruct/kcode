@@ -84,6 +84,29 @@ describe('createAuthHook rate limiting', () => {
     expect(valid.statusCode).toBe(429);
   });
 
+  it('keeps healthz public without lifting the protected API ban', async () => {
+    const publicApp = buildApp(limiter);
+    publicApp.get('/api/v1/healthz', async () => ({ ok: true }));
+    await publicApp.ready();
+    try {
+      await publicApp.inject(badToken(IP_A));
+      await publicApp.inject(badToken(IP_A));
+      await publicApp.inject(badToken(IP_A));
+      expect(
+        (
+          await publicApp.inject({
+            method: 'GET',
+            url: '/api/v1/healthz',
+            headers: { 'x-forwarded-for': IP_A },
+          })
+        ).statusCode,
+      ).toBe(200);
+      expect((await publicApp.inject(badToken(IP_A))).statusCode).toBe(429);
+    } finally {
+      await publicApp.close();
+    }
+  });
+
   it('never returns 429 when no limiter is wired (loopback behavior)', async () => {
     const noLimiterApp = buildApp(undefined);
     await noLimiterApp.ready();

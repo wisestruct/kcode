@@ -4040,6 +4040,7 @@ export function useKimiWebClient() {
     addProvider: modelProvider.addProvider,
     updateProvider: modelProvider.updateProvider,
     getProvider: modelProvider.getProvider,
+    fetchProviderModels: modelProvider.fetchProviderModels,
     deleteProvider: modelProvider.deleteProvider,
     refreshProvider: modelProvider.refreshProvider,
     refreshAllProviders: modelProvider.refreshAllProviders,
@@ -4047,7 +4048,6 @@ export function useKimiWebClient() {
     loadCatalogProviders: modelProvider.loadCatalogProviders,
     importCatalogProvider: modelProvider.importCatalogProvider,
     importCustomRegistry: modelProvider.importCustomRegistry,
-    fetchProviderModels: modelProvider.fetchProviderModels,
 
     modelsReady,
     presetCatalogProviders,

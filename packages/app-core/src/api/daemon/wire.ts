@@ -50,6 +50,11 @@ import type {
   listWorktreesResponseSchema,
   lookupWorktreeResponseSchema,
   managedProviderSummarySchema,
+  globalMcpServerConfigSchema,
+  mcpManagedServerSchema,
+  mcpServerConfigBodySchema,
+  mcpServerConfigDataSchema,
+  mcpServerTestResultSchema,
   mcpServerAuthBeginResultSchema,
   mcpServerAuthStatusSchema,
   mcpServerInspectionSchema,
@@ -372,6 +377,16 @@ export type WirePluginMcpServerInfo = z.infer<typeof pluginMcpServerInfoSchema>;
 export type WirePluginCapabilities = z.infer<typeof pluginCapabilitiesSchema>;
 
 export type WirePluginMarketplaceEntry = z.infer<typeof pluginMarketplaceEntrySchema>;
+
+export type WireMcpServerConfig = z.infer<typeof mcpServerConfigBodySchema>;
+
+export type WireMcpGlobalServerConfig = z.infer<typeof globalMcpServerConfigSchema>;
+
+export type WireMcpManagedServerConfig = z.infer<typeof mcpServerConfigDataSchema>;
+
+export type WireMcpManagedServer = z.infer<typeof mcpManagedServerSchema>;
+
+export type WireMcpServerTestResult = z.infer<typeof mcpServerTestResultSchema>;
 
 export type WireMcpAuthStatus = z.infer<typeof mcpServerAuthStatusSchema>;
 

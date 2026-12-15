@@ -38,7 +38,12 @@ import type {
   AppCapabilityInstallOptions,
   AppMcpAuthBeginResult,
   AppMcpAuthStatus,
+  AppMcpGlobalServerConfig,
+  AppMcpManagedServer,
+  AppMcpServerConfig,
   AppMcpServerLocator,
+  AppMcpServerTestInput,
+  AppMcpServerTestResult,
   AppPluginCapabilities,
   AppPluginMarketplaceEntry,
   AppPluginSummary,
@@ -158,6 +163,7 @@ import {
   toAppGoal,
   toAppMcpAuthBeginResult,
   toAppMcpAuthStatus,
+  toAppMcpManagedServer,
   toAppModel,
   toAppPluginCapabilities,
   toAppPluginMarketplaceEntry,
@@ -167,6 +173,7 @@ import {
   toSessionTask,
   toWireApprovalResponse,
   toAppSessionRatingOffer,
+  toWireMcpServerConfig,
   toWireMcpServerLocator,
   toWireMessageContent,
   toWirePromptSubmission,
@@ -210,6 +217,7 @@ import type {
   WireCreateProviderModel,
   WireCreateProviderRequest,
   WireEvent,
+  WireFetchProviderModelsResult,
   WireHost,
   WireHostDefinition,
   WireHostTestResult,
@@ -218,7 +226,6 @@ import type {
   WireFsBrowseResult,
   WireFsHomeResult,
   WireFsMkdirResult,
-  WireFetchProviderModelsResult,
   WireImportCatalogProviderRequest,
   WireImportCatalogProviderResult,
   WireImportCustomRegistryRequest,
@@ -227,6 +234,8 @@ import type {
   WireMcpAuthStatus,
   WireMcpServerAuthInspection,
   WireManagedWorkspacesResult,
+  WireMcpManagedServer,
+  WireMcpServerTestResult,
   WireModel,
   WireOAuthCancelResult,
   WireOAuthLoginPollResult,
@@ -1252,6 +1261,52 @@ export class DaemonKimiWebApi implements KimiWebApi {
       `/plugins/${encodeURIComponent(pluginId)}:remove`,
       {},
     );
+  }
+
+  async listMcpServers(options?: { cwd?: string }): Promise<AppMcpManagedServer[]> {
+    const data = await this.http.get<WireMcpManagedServer[]>('/mcp/servers', {
+      cwd: options?.cwd,
+    });
+    return data.map(toAppMcpManagedServer);
+  }
+
+  async addMcpServer(server: AppMcpGlobalServerConfig): Promise<AppMcpManagedServer[]> {
+    const { name, ...config } = server;
+    const data = await this.http.post<WireMcpManagedServer[]>('/mcp/servers', {
+      name,
+      ...toWireMcpServerConfig(config),
+    });
+    return data.map(toAppMcpManagedServer);
+  }
+
+  async updateMcpServer(name: string, config: AppMcpServerConfig): Promise<AppMcpManagedServer[]> {
+    const data = await this.http.put<WireMcpManagedServer[]>(
+      `/mcp/servers/${encodeURIComponent(name)}`,
+      toWireMcpServerConfig(config),
+    );
+    return data.map(toAppMcpManagedServer);
+  }
+
+  async removeMcpServer(name: string): Promise<AppMcpManagedServer[]> {
+    const data = await this.http.delete<WireMcpManagedServer[]>(
+      `/mcp/servers/${encodeURIComponent(name)}`,
+    );
+    return data.map(toAppMcpManagedServer);
+  }
+
+  async testMcpServer(input: AppMcpServerTestInput): Promise<AppMcpServerTestResult> {
+    const body = input.server === undefined
+      ? { name: input.name, cwd: input.cwd }
+      : {
+          server: {
+            name: input.server.name,
+            ...toWireMcpServerConfig(input.server),
+          },
+          cwd: input.cwd,
+        };
+    return this.http.post<WireMcpServerTestResult>('/mcp/servers:test', body, {
+      timeoutMs: 60_000,
+    });
   }
 
   async getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]> {

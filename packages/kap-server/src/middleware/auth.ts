@@ -62,16 +62,16 @@ export function createAuthHook(
     opts?.validateCredential ?? ((candidate) => authTokenService.isValid(candidate));
 
   return async (req, reply) => {
+    if (isBypassed(req)) {
+      return;
+    }
+
     if (opts?.limiter?.isBanned(req.ip) === true) {
       return reply.code(429).send(errEnvelope(AUTH_RATE_LIMIT_CODE, AUTH_RATE_LIMIT_MSG, req.id));
     }
 
     const header = req.headers.authorization;
     const token = extractBearer(header);
-
-    if (isBypassed(req)) {
-      return;
-    }
 
     if (header !== undefined) {
       req.headers.authorization = REDACTED;

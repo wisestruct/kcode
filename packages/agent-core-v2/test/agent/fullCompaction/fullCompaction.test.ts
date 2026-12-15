@@ -4837,6 +4837,49 @@ describe('FullCompaction request window', () => {
     await ctx.expectResumeMatches();
   });
 
+  it('shrinks and retries when a length-truncated summary contains only thinking', async () => {
+    model().lane('compaction').script(
+      withUsage(
+        null,
+        finishWith({ raw: 'length' }, think('Reasoning without producing a summary.')),
+      ),
+      say('Shrunk summary.'),
+    );
+    model().script(say('Answer after the shrunk compaction.'));
+    const ctx = await openTestAgent({ model: model() });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: NEAR_WINDOW_CAPABILITIES,
+    });
+    appendNearWindowHistory(ctx);
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue the task' }] });
+    const events = await ctx.untilTurnEnd();
+
+    const compactions = model().requests('compaction');
+    expect(compactions).toHaveLength(2);
+    const compactionInputs = compactions.map(sentTexts);
+    expect(compactionInputs[0]!.some((entry) => entry.includes('old user one'))).toBe(true);
+    expect(compactionInputs[1]!.some((entry) => entry.includes('old user one'))).toBe(false);
+    expect(compactionInputs[1]!.some((entry) => entry.includes('mid user two'))).toBe(true);
+    expect(compactionInputs.flat().some((entry) => entry.includes('continue the task'))).toBe(false);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: 'compaction.completed',
+        args: expect.objectContaining({
+          result: expect.objectContaining({ summary: expect.stringContaining('Shrunk summary.') }),
+        }),
+      }),
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: 'turn.ended',
+        args: expect.objectContaining({ reason: 'completed' }),
+      }),
+    );
+    await ctx.expectResumeMatches();
+  });
+
   it('sends the full history through the latest assistant when an auto compaction request fits the window', async () => {
     const ctx = await openTestAgent({ model: model() });
     ctx.configure({

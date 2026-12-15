@@ -655,6 +655,35 @@ describe('useMcpAuthorization', () => {
     expect(open).toHaveBeenCalledTimes(2);
   });
 
+  it('authorizes and resets a global server by its unqualified name', async () => {
+    const completion = deferred<null>();
+    apiMock.completeMcpAuth.mockReturnValue(completion.promise);
+    apiMock.getMcpAuthStatuses.mockResolvedValue([
+      { name: 'demo', authStatus: 'oauth-authorized' },
+    ]);
+    const auth = useMcpAuthorization();
+    const globalTarget: McpAuthorizationTarget = { serverName: 'demo', runtimeName: 'demo' };
+
+    await auth.authorize(globalTarget);
+    expect(apiMock.beginMcpAuth).toHaveBeenCalledWith({
+      source: 'global',
+      name: 'demo',
+    });
+    completion.resolve(null);
+    await vi.waitFor(() => {
+      expect(auth.states.demo?.status).toBe('oauth-authorized');
+    });
+
+    await auth.reset(globalTarget);
+
+    expect(apiMock.resetMcpAuth).toHaveBeenCalledWith({
+      source: 'global',
+      name: 'demo',
+    });
+    expect(auth.states.demo).toMatchObject({ status: 'oauth-authorized', phase: 'idle' });
+    expect(auth.states).not.toHaveProperty('undefined');
+  });
+
   it('keeps the authorized state visible when resetting credentials fails', async () => {
     apiMock.resetMcpAuth.mockRejectedValue(new Error('reset failed'));
     const auth = useMcpAuthorization();

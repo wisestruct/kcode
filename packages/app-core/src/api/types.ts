@@ -1257,6 +1257,60 @@ export interface AppPluginCapabilities {
   mcpServers: AppPluginMcpServerInfo[];
 }
 
+interface AppMcpCommonServerConfig {
+  enabled?: boolean;
+  deferred?: boolean;
+  startupTimeoutMs?: number;
+  toolTimeoutMs?: number;
+  enabledTools?: string[];
+  disabledTools?: string[];
+}
+
+export type AppMcpServerConfig = AppMcpCommonServerConfig &
+  (
+    | {
+      transport: 'stdio';
+      command: string;
+      args?: string[];
+      env?: Record<string, string>;
+      cwd?: string;
+      executor?: 'local' | 'kaos';
+      environmentId?: string;
+    }
+    | {
+      transport: 'http' | 'sse';
+      url: string;
+      headers?: Record<string, string>;
+      auth?: 'oauth';
+      bearerTokenEnvVar?: string;
+    }
+  );
+
+export type AppMcpGlobalServerConfig = AppMcpServerConfig & { name: string };
+
+export type AppMcpManagedServerConfig = AppMcpServerConfig & {
+  envKeys?: string[];
+  headerKeys?: string[];
+};
+
+export interface AppMcpManagedServer {
+  name: string;
+  config: AppMcpManagedServerConfig;
+  source: 'global' | 'plugin' | 'caller';
+  origin: string;
+  mutable: boolean;
+  plugin?: { id: string; name: string };
+}
+
+export interface AppMcpServerTestResult {
+  success: boolean;
+  output: string;
+}
+
+export type AppMcpServerTestInput =
+  | { name: string; server?: never; cwd?: string }
+  | { name?: never; server: AppMcpGlobalServerConfig; cwd?: string };
+
 export type AppMcpAuthState =
   | 'not-applicable'
   | 'bearer-token'
@@ -1504,6 +1558,11 @@ export interface KimiWebApi {
   installPlugin(input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string }): Promise<AppPluginSummary>;
   setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ ok: true }>;
   removePlugin(pluginId: string): Promise<{ ok: true }>;
+  listMcpServers(options?: { cwd?: string }): Promise<AppMcpManagedServer[]>;
+  addMcpServer(server: AppMcpGlobalServerConfig): Promise<AppMcpManagedServer[]>;
+  updateMcpServer(name: string, config: AppMcpServerConfig): Promise<AppMcpManagedServer[]>;
+  removeMcpServer(name: string): Promise<AppMcpManagedServer[]>;
+  testMcpServer(input: AppMcpServerTestInput): Promise<AppMcpServerTestResult>;
   getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   inspectMcpAuthStatuses(locators: AppMcpServerLocator[], options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   beginMcpAuth(locator: AppMcpServerLocator, options?: { cwd?: string }): Promise<AppMcpAuthBeginResult>;

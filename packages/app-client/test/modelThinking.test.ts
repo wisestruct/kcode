@@ -1119,6 +1119,7 @@ describe('useModelProviderState provider refresh failures', () => {
     apiMock.listProviders.mockResolvedValue([]);
     apiMock.listModels.mockReset();
     apiMock.listModels.mockResolvedValue([]);
+    apiMock.fetchProviderModels.mockReset();
     apiMock.refreshProvider.mockReset();
     apiMock.refreshAllProviders.mockReset();
   });
@@ -1128,6 +1129,7 @@ describe('useModelProviderState provider refresh failures', () => {
     hostsStore().applySnapshot([]);
     resetClientApi();
     resetKimiClientDeps();
+    vi.unstubAllGlobals();
   });
 
   function createRefreshHarness() {
@@ -1164,6 +1166,58 @@ describe('useModelProviderState provider refresh failures', () => {
   function refreshResult(failed: Array<{ provider: string; reason: string }>, unchanged: string[] = []) {
     return { changed: [], unchanged, failed };
   }
+
+  it('fetches unsaved provider models through the current web host', async () => {
+    const input = { type: 'openai', baseUrl: 'https://proxy.example/v1', apiKey: 'sk-preview' };
+    const result = { ok: true, models: [{ id: 'gpt-test', ownedBy: 'Example' }] } as const;
+    apiMock.fetchProviderModels.mockResolvedValue(result);
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    const { provider } = createRefreshHarness();
+
+    await expect(provider.fetchProviderModels(input)).resolves.toEqual(result);
+
+    expect(apiMock.fetchProviderModels).toHaveBeenCalledWith(input);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('keeps using the desktop bridge for unsaved provider models', async () => {
+    const bridgeFetch = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      body: JSON.stringify({ data: [{ id: 'gpt-test', owned_by: 'Example' }] }),
+    });
+    vi.stubGlobal('window', { kimiDesktop: { fetchProviderModels: bridgeFetch } });
+    const { provider } = createRefreshHarness();
+
+    await expect(provider.fetchProviderModels({
+      type: 'openai',
+      baseUrl: 'https://proxy.example/v1',
+      apiKey: 'sk-preview',
+    })).resolves.toEqual({ ok: true, models: [{ id: 'gpt-test', ownedBy: 'Example' }] });
+
+    expect(bridgeFetch).toHaveBeenCalledWith({
+      url: 'https://proxy.example/v1/models',
+      headers: { authorization: 'Bearer sk-preview' },
+      timeoutMs: 15000,
+    });
+    expect(apiMock.fetchProviderModels).not.toHaveBeenCalled();
+  });
+
+  it('classifies a failed host request instead of rejecting the form action', async () => {
+    apiMock.fetchProviderModels.mockRejectedValue(new Error('host unavailable'));
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { provider } = createRefreshHarness();
+    try {
+      await expect(provider.fetchProviderModels({
+        type: 'openai',
+        baseUrl: 'https://proxy.example/v1',
+        apiKey: 'sk-preview',
+      })).resolves.toEqual({ ok: false, kind: 'network', detail: 'host unavailable' });
+    } finally {
+      consoleError.mockRestore();
+    }
+  });
 
   it('surfaces the provider display name and the failure reason', async () => {
     apiMock.refreshAllProviders.mockResolvedValue(

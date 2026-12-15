@@ -15,3 +15,5 @@ Web 用 CLI 携带的界面，验证渲染改动前运行 `pnpm sync:web`。Desk
 场景来源和断言的维护责任见 [README](README.md)。从仓库根目录用 `pnpm --filter @moonshot-ai/e2e exec playwright test --project=tui` 运行 TUI 场景。验证其他面时选择对应的 Playwright project。
 
 Desktop 安静模式无法证明系统焦点、真实帧调度和窗口行为。焦点逻辑用组件测试，滚动用 Web 面，窗口和系统集成用主进程测试；要求真实系统前台的行为应注明验证范围。
+
+调用 `continue()` 时，如果先完成了自动压缩，下一次主请求改用 `Context compaction is complete — continue the work that was in progress when it began.` 表达续做。原始用户任务仍保留，不要求保留这条已压缩的内部提醒。
