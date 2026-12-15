@@ -1,0 +1,7 @@
+profile = "dist"
+
+[build]
+jobs = 16
+
+[install]
+prefix = "/usr/local/rust"

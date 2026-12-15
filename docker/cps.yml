@@ -1,0 +1,100 @@
+# docker compose -f cps.yml up --build --watch dev-web          # Web UI + 挂载源码、变更后自动重启
+# docker compose -f cps.yml up -d --no-build dev-web
+# docker compose -f cps.yml --profile prod up -d --build prod-web # 生产 Web UI + 持久化数据
+# docker compose -f cps.yml run --rm dev-shell                  # 进入容器: pnpm test / typecheck / lint / dev:cli
+# docker compose -f cps.yml down --remove-orphans
+name: kimi
+
+x-build: &build
+  context: ${KIMI_REPO:-/opt/kc709/workspace/xinggui/survey/study/agisys/build/kimi-code}
+  dockerfile: docker/app.dc
+  args:
+    NPM_REGISTRY: ${NPM_REGISTRY:-https://registry.npmmirror.com}
+
+services:
+  dev-web:
+    build:
+      <<: *build
+      target: dev
+    image: gkimi:dev
+    container_name: kcode
+    hostname: kcode
+    gpus: all
+    restart: unless-stopped
+    init: true
+    working_dir: /opt/kcode
+    command:
+      - bash
+      - -lc
+      - |
+        set -e
+        CI=true pnpm install --frozen-lockfile
+        pnpm sync:web
+        exec pnpm --filter @moonshot-ai/kimi-code run dev:server --host 0.0.0.0 --port 58627
+    ports:
+      - "${KIMI_BIND:-127.0.0.1}:${KIMI_PORT:-8282}:58627"
+      - "${KIMI_BIND:-127.0.0.1}:8283-8290:8283-8290"
+    volumes:
+      - "${KIMI_REPO:-/opt/kc709/workspace/xinggui/survey/study/agisys/build/kimi-code}:/opt/kcode"
+      - knode:/opt/kcode/node_modules
+      - "${KIMI_WORKSPACE:-/opt/kc709/workspace}/xinggui/com/kdata:/opt/data/.kimi"
+      - "${KIMI_WORKSPACE:-/opt/kc709/workspace}:/home/hostfs"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:58627/api/v1/healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    develop:
+      watch:
+        - action: restart
+          path: ${KIMI_REPO:-/opt/kc709/workspace/xinggui/survey/study/agisys/build/kimi-code}/apps/kimi-code/src
+        - action: restart
+          path: ${KIMI_REPO:-/opt/kc709/workspace/xinggui/survey/study/agisys/build/kimi-code}/apps/desktop
+          ignore: [node_modules/, dist/, web-dist/]
+        - action: restart
+          path: ${KIMI_REPO:-/opt/kc709/workspace/xinggui/survey/study/agisys/build/kimi-code}/packages
+          ignore: [node_modules/, dist/]
+        - action: restart
+          path: ${KIMI_REPO:-/opt/kc709/workspace/xinggui/survey/study/agisys/build/kimi-code}/pnpm-lock.yaml
+        - action: restart
+          path: ${KIMI_REPO:-/opt/kc709/workspace/xinggui/survey/study/agisys/build/kimi-code}/package.json
+
+  dev-shell:
+    build:
+      <<: *build
+      target: dev
+    image: gkimi:dev
+    gpus: all
+    profiles: ["shell"]
+    stdin_open: true
+    tty: true
+    working_dir: /opt/kcode
+    command:
+      - bash
+      - -lc
+      - |
+        set -e
+        CI=true pnpm install --frozen-lockfile
+        exec bash
+    volumes:
+      - "${KIMI_REPO:-/opt/kc709/workspace/xinggui/survey/study/agisys/build/kimi-code}:/opt/kcode"
+      - knode:/opt/kcode/node_modules
+      - "${KIMI_WORKSPACE:-/opt/kc709/workspace}/xinggui/com/kdata:/opt/data/.kimi"
+      - "${KIMI_WORKSPACE:-/opt/kc709/workspace}:/home/hostfs"
+
+  prod-web:
+    build:
+      <<: *build
+      target: prod
+    image: gkimi:latest
+    container_name: gkimi-prod
+    restart: unless-stopped
+    init: true
+    profiles: ["prod"]
+    ports:
+      - "${KIMI_BIND:-127.0.0.1}:${KIMI_PORT:-8282}:58627"
+    volumes:
+      - "${KIMI_WORKSPACE:-/opt/kc709/workspace}/xinggui/com/kdata:/opt/data/.kimi"
+
+volumes:
+  knode:

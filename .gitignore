@@ -53,3 +53,4 @@ mac_keys
 test-results/
 playwright-report/
 tests/e2e/run-records/
+rustc*.gz

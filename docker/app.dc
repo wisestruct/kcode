@@ -1,0 +1,196 @@
+# 生产: docker build --target prod -t gkimi:latest -f docker/app.dc .
+# 开发（默认）: docker build -t gkimi:dev -f docker/app.dc .
+# 开发 Compose: 由 docker/cps.yml 以 target=dev 构建
+# 构建阶段与运行阶段（dev / prod）全程使用 root 用户
+ARG BASE_IMAGE=node:24-bookworm-slim
+
+FROM golang:1.27.4-bookworm AS go-bootstrap
+FROM rust:1.100.1-bookworm AS rust-bootstrap
+
+FROM node:24-bookworm-slim AS prod-toolchain
+ARG TARGETARCH=amd64
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
+ && rm -rf /var/lib/apt/lists/* \
+ && case "${TARGETARCH}" in \
+      amd64) \
+        d2_arch=amd64; \
+        d2_sha256=4a1660ec19c85ff359e7345524f4707bd9884fd891daeea656f5ff8640956403; \
+        typst_arch=x86_64; \
+        typst_sha256=a6d077d0a95eed5a2eba715b2dae06be954f624ccbf85758a03f389ded33118c \
+        ;; \
+      arm64) \
+        d2_arch=arm64; \
+        d2_sha256=028c6712ea58c40a909b448f1bbfa9fead88a07f16480bee3f6ed6db53ce2c8e; \
+        typst_arch=aarch64; \
+        typst_sha256=5aa8d74a3d906e60ea12a66ac2f37f8eef1b14cbad7182a745e393a10c23dcee \
+        ;; \
+      *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac \
+ && d2_archive="d2-v0.10.1-linux-${d2_arch}.tar.gz" \
+ && typst_archive="typst-${typst_arch}-unknown-linux-musl.tar.xz" \
+ && curl -fsSL "https://github.com/d2lang/d2/releases/download/v0.10.1/${d2_archive}" -o "/tmp/${d2_archive}" \
+ && curl -fsSL "https://github.com/typst/typst/releases/download/v0.15.1/${typst_archive}" -o "/tmp/${typst_archive}" \
+ && echo "${d2_sha256}  /tmp/${d2_archive}" | sha256sum -c - \
+ && echo "${typst_sha256}  /tmp/${typst_archive}" | sha256sum -c - \
+ && tar -xzf "/tmp/${d2_archive}" -C /tmp \
+ && tar -xJf "/tmp/${typst_archive}" -C /tmp \
+ && install -m 0755 /tmp/d2-v0.10.1/bin/d2 /usr/local/bin/d2 \
+ && install -m 0755 "/tmp/typst-${typst_arch}-unknown-linux-musl/typst" /usr/local/bin/typst \
+ && rm -rf "/tmp/${d2_archive}" "/tmp/${typst_archive}" /tmp/d2-v0.10.1 "/tmp/typst-${typst_arch}-unknown-linux-musl"
+
+FROM node:24-bookworm AS toolchain-builder
+ARG D2_MODULE_PROXY=https://goproxy.cn,direct
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      bash build-essential ca-certificates cmake curl git libssl-dev ninja-build pkg-config python3 \
+ && rm -rf /var/lib/apt/lists/*
+COPY --from=go-bootstrap /usr/local/go /opt/go-bootstrap
+COPY docker/src/ /tmp/toolchain/source/
+WORKDIR /tmp/toolchain
+RUN cd /tmp/toolchain/source \
+ && sha256sum -c SHA256SUMS \
+ && tar -xzf go1.27.4.src.tar.gz -C /tmp/toolchain \
+ && tar -xzf d2-v0.10.1-src.tar.gz -C /tmp/toolchain \
+ && tar -xzf rustc-1.100.1-src.tar.gz -C /tmp/toolchain \
+ && tar -xzf typst-0.15.1-src.tar.gz -C /tmp/toolchain \
+ && tar -xzf typst-dev-assets-0.15.1-src.tar.gz -C /tmp/toolchain \
+ && cd /tmp/toolchain/go/src \
+ && GOROOT_BOOTSTRAP=/opt/go-bootstrap GOROOT_FINAL=/usr/local/go ./make.bash \
+ && cp -a /tmp/toolchain/go /usr/local/go \
+ && cd /tmp/toolchain/d2-v0.10.1 \
+ && GOROOT=/usr/local/go \
+    PATH=/usr/local/go/bin:$PATH \
+    GOTOOLCHAIN=local \
+    GOWORK=off \
+    GOFLAGS= \
+    GOEXPERIMENT= \
+    CGO_ENABLED=0 \
+    GOCACHE=/tmp/toolchain/go-build-cache \
+    GOMODCACHE=/tmp/toolchain/go-mod-cache \
+    GOPROXY=${D2_MODULE_PROXY} \
+    /usr/local/go/bin/go build -mod=readonly -pgo=off -tags=d2release -buildvcs=false -trimpath \
+      -ldflags '-s -w -X github.com/d2lang/d2/lib/version.Version=v0.10.1' \
+      -o /usr/local/bin/d2 . \
+ && /usr/local/go/bin/go version \
+ && /usr/local/go/bin/go env GOROOT \
+ && /usr/local/bin/d2 version
+
+RUN cd /tmp/toolchain/rustc-1.100.1-src \
+ && ./x.py install --config /tmp/toolchain/source/rust-bootstrap.toml \
+ && cd /tmp/toolchain/typst-0.15.1 \
+ && PATH=/usr/local/rust/bin:$PATH \
+    CARGO_HOME=/tmp/toolchain/cargo-home \
+    CARGO_TARGET_DIR=/tmp/toolchain/typst-target \
+    CARGO_REGISTRIES_CRATES_IO_PROTOCOL=sparse \
+    cargo --config /tmp/toolchain/source/typst-cargo-config.toml build --release -p typst-cli \
+ && install -m 0755 /tmp/toolchain/typst-target/release/typst /usr/local/bin/typst \
+ && /usr/local/rust/bin/rustc --version \
+ && /usr/local/rust/bin/cargo --version \
+ && /usr/local/bin/typst --version
+
+
+# ---------- 构建阶段 ----------
+FROM node:24-bookworm AS builder
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+
+RUN sed -i 's|http://deb.debian.org|http://repo.huaweicloud.com|g' /etc/apt/sources.list.d/debian.sources \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      git openssh-client ca-certificates curl ripgrep python3 make g++ \
+ && rm -rf /var/lib/apt/lists/* \
+ && git config --system --add safe.directory '*'
+
+# npm_config_unsafe_perm: 以 root 执行依赖的安装脚本时不切换 UID，避免 node-gyp 等脚本 EACCES
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    COREPACK_HOME=/opt/corepack \
+    COREPACK_NPM_REGISTRY=${NPM_REGISTRY} \
+    npm_config_registry=${NPM_REGISTRY} \
+    npm_config_unsafe_perm=true \
+    HUSKY=0 \
+    ELECTRON_SKIP_BINARY_DOWNLOAD=1 \
+    NODE_OPTIONS=--max-old-space-size=4096
+
+RUN corepack enable \
+ && mkdir -p /opt/kcode /opt/corepack /opt/data/.kimi /opt/data/.kimi/works
+
+WORKDIR /opt/kcode
+COPY . .
+# CI=true: 非交互环境下允许 pnpm 自动处理已有的 node_modules，不再因无 TTY 而中止
+RUN CI=true pnpm install --frozen-lockfile
+RUN pnpm build
+RUN node apps/kimi-code/dist/main.mjs --version
+
+# ---------- 生产运行阶段 ----------
+FROM ${BASE_IMAGE} AS prod
+COPY --from=go-bootstrap /usr/local/go /usr/local/go
+COPY --from=rust-bootstrap /usr/local/rustup /usr/local/rustup
+COPY --from=rust-bootstrap /usr/local/cargo /usr/local/cargo
+COPY --from=prod-toolchain /usr/local/bin/d2 /usr/local/bin/d2
+COPY --from=prod-toolchain /usr/local/bin/typst /usr/local/bin/typst
+ENV RUSTUP_HOME=/usr/local/rustup \
+    CARGO_HOME=/usr/local/cargo \
+    PATH=/usr/local/cargo/bin:$PATH
+RUN sed -i 's|http://deb.debian.org|http://repo.huaweicloud.com|g' /etc/apt/sources.list.d/debian.sources \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      git openssh-client ca-certificates curl ripgrep \
+ && rm -rf /var/lib/apt/lists/* \
+ && git config --system --add safe.directory '*' \
+ && ln -s /usr/local/go/bin/go /usr/local/bin/go \
+ && ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt \
+ && go version \
+ && d2 version \
+ && rustc --version \
+ && cargo --version \
+ && typst --version
+
+COPY --from=builder /opt/kcode /opt/kcode
+RUN printf '#!/bin/sh\nexec node /opt/kcode/apps/kimi-code/dist/main.mjs "$@"\n' \
+      > /usr/local/bin/kimi \
+ && chmod +x /usr/local/bin/kimi \
+ && mkdir -p /opt/data/.kimi /opt/data/.kimi/works
+
+ENV KIMI_CODE_HOME=/opt/data/.kimi \
+    KIMI_CODE_NO_AUTO_UPDATE=1
+WORKDIR /opt/data/.kimi/works
+EXPOSE 58627 8283-8290
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+  CMD curl -fsS http://127.0.0.1:58627/api/v1/healthz || exit 1
+CMD ["kimi", "web", "--host", "0.0.0.0", "--port", "58627", "--no-open"]
+
+# ---------- 开发阶段（默认目标） ----------
+FROM toolchain-builder AS dev
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0 \
+    COREPACK_HOME=/opt/corepack \
+    COREPACK_NPM_REGISTRY=${NPM_REGISTRY} \
+    npm_config_registry=${NPM_REGISTRY} \
+    npm_config_unsafe_perm=true \
+    HUSKY=0 \
+    ELECTRON_SKIP_BINARY_DOWNLOAD=1 \
+    NODE_OPTIONS=--max-old-space-size=4096 \
+    PATH=/usr/local/rust/bin:$PATH
+RUN sed -i 's|http://deb.debian.org|http://repo.huaweicloud.com|g' /etc/apt/sources.list.d/debian.sources \
+ && apt-get update \
+ && apt-get install -y --no-install-recommends \
+      openssh-client ripgrep \
+ && rm -rf /var/lib/apt/lists/* \
+ && git config --system --add safe.directory '*' \
+ && corepack enable \
+ && mkdir -p /opt/kcode /opt/corepack /opt/data/.kimi/works \
+ && ln -s /usr/local/go/bin/go /usr/local/bin/go \
+ && ln -s /usr/local/go/bin/gofmt /usr/local/bin/gofmt \
+ && printf '#!/bin/sh\nexec pnpm --dir /opt/kcode --filter @moonshot-ai/kimi-code run dev:cli-only -- "$@"\n' \
+      > /usr/local/bin/kimi \
+ && chmod +x /usr/local/bin/kimi \
+ && go version \
+ && d2 version \
+ && rustc --version \
+ && cargo --version \
+ && typst --version
+ENV KIMI_CODE_HOME=/opt/data/.kimi \
+    KIMI_CODE_NO_AUTO_UPDATE=1
+WORKDIR /opt/kcode
+EXPOSE 58627 8283-8290
+CMD ["bash"]

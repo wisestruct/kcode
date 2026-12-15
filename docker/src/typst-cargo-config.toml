@@ -1,0 +1,2 @@
+[patch."https://github.com/typst/typst-dev-assets"]
+typst-dev-assets = { path = "/tmp/toolchain/typst-dev-assets-0.15.1" }
